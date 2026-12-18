@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aerodynamic Buttressed Tower — Standalone 3D Wind Simulator</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, -apple-system, sans-serif; height: 100vh; overflow: hidden; display: flex; flex-direction: column; background: #edf2f7; color: #0f172a; }
+    body.night { background: #0f172a; color: #f1f5f9; }
+    header { height: 46px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; background: #fff; border-bottom: 1px solid #cbd5e1; gap: 8px; }
+    body.night header { background: #111827; border-color: #334155; }
+    header h1 { font-size: 13px; font-weight: 700; white-space: nowrap; }
+    .btn { border: 1px solid #cbd5e1; background: #fff; color: #0f172a; padding: 4px 9px; font-size: 11px; font-weight: 600; cursor: pointer; }
+    body.night .btn { background: #1e293b; border-color: #475569; color: #e2e8f0; }
+    .btn.active { background: #0284c7; border-color: #0284c7; color: #fff; }
+    .main { flex: 1; display: flex; position: relative; min-height: 0; }
+    #viewport { flex: 1; position: relative; }
+    aside { width: 320px; max-width: 90vw; border-left: 1px solid #cbd5e1; background: #fff; padding: 12px; overflow-y: auto; font-size: 12px; }
+    body.night aside { background: #111827; border-color: #334155; }
+    .row { display: flex; justify-content: space-between; margin-bottom: 3px; }
+    input[type="range"] { width: 100%; margin-bottom: 10px; accent-color: #0284c7; }
+    .badge { position: absolute; top: 10px; left: 10px; padding: 5px 10px; font-size: 11px; font-weight: 700; border: 1px solid; background: #ecfdf5; color: #065f46; border-color: #6ee7b7; }
+    .badge.WARNING { background: #fffbeb; color: #92400e; border-color: #fcd34d; }
+    .badge.TIPPING { background: #fef2f2; color: #991b1b; border-color: #fca5a5; }
+    .badge.SLIDING { background: #fff7ed; color: #9a3412; border-color: #fdba74; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-family: monospace; font-size: 11px; }
+    td { padding: 4px 6px; border: 1px solid #cbd5e1; }
+    body.night td { border-color: #334155; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+    @media (max-width: 768px) { aside { position: absolute; right: 0; top: 0; bottom: 0; z-index: 10; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Aerodynamic Buttressed Tower (Standalone)</h1>
+    <div style="display:flex;gap:4px;">
+      <button class="btn active" data-view="orbit">Orbit</button>
+      <button class="btn" data-view="front">Front</button>
+      <button class="btn" data-view="side">Side</button>
+      <button class="btn" data-view="top">Top</button>
+      <button class="btn" id="themeBtn">Night</button>
+    </div>
+  </header>
+  <div class="main">
+    <div id="viewport">
+      <div class="badge" id="statusBadge">STABLE</div>
+    </div>
+    <aside>
+      <div class="grid2">
+        <button class="btn active" data-preset="full">Full design</button>
+        <button class="btn" data-preset="noBracing">No bracing</button>
+        <button class="btn" data-preset="coreOnly">Core only</button>
+        <button class="btn" data-preset="closed">Channels closed</button>
+      </div>
+      <div class="row"><label>Wind speed</label><span id="vLbl">6.0 m/s</span></div>
+      <input type="range" id="windSpeed" min="0" max="15" step="0.1" value="6" />
+      <div class="row"><label>Wind direction</label><span id="dLbl">0°</span></div>
+      <input type="range" id="windDir" min="0" max="359" step="1" value="0" />
+      <div class="row"><label>Model mass</label><span id="mLbl">320 g</span></div>
+      <input type="range" id="massG" min="80" max="1200" step="10" value="320" />
+      <div class="row"><label>Ballast in pads</label><span id="bLbl">200 g</span></div>
+      <input type="range" id="ballastG" min="0" max="800" step="10" value="200" />
+      <label style="display:flex;gap:6px;align-items:center;margin-bottom:8px;">
+        <input type="checkbox" id="slideStop" /> Sliding stop (tipping test)
+      </label>
+      <table>
+        <tr><td>Lever arm L</td><td id="rL">—</td></tr>
+        <tr><td>Drag F_D</td><td id="rFD">—</td></tr>
+        <tr><td>v_tip</td><td id="rVT">—</td></tr>
+        <tr><td>v_slide</td><td id="rVS">—</td></tr>
+      </table>
+      <p style="margin-top:10px;font-size:11px;color:#64748b;line-height:1.45;">
+        Single-file Three.js r0.170 simulator for GitHub Pages and mobile browsers. No build step required.
+      </p>
+    </aside>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const state = {
+      height: 36, baseWidth: 24, coreWidth: 9, flare: 1.85, flareHeight: 22,
+      padSize: 5, padHeight: 1.1, braceLevels: 4,
+      showButtresses: true, showBracing: true, venturiOpen: true, showCrown: true,
+      windSpeed: 6, windDir: 0, massG: 320, ballastG: 200, cd: 1.1, mu: 0.4, slideStop: false,
+      night: false, view: 'orbit',
+    };
+
+    const rAt = (y) => {
+      const rCore = state.coreWidth / 2 + 1.65;
+      const rBase = state.baseWidth / 2 - state.padSize * 0.42;
+      if (y <= state.flareHeight) {
+        const t = Math.max(0, Math.min(1, 1 - y / state.flareHeight));
+        return rCore + (rBase - rCore) * Math.pow(t, state.flare);
+      }
+      const cs = state.height - 6.2;
+      if (state.showCrown && y > cs) return rCore + 2.4 * Math.pow((y - cs) / 6.2, 2.05);
+      return rCore;
+    };
+
+    const vp = document.getElementById('viewport');
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(vp.clientWidth, vp.clientHeight);
+    vp.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#dde8f2');
+    const pCam = new THREE.PerspectiveCamera(40, vp.clientWidth / vp.clientHeight, 0.5, 400);
+    pCam.position.set(42, 30, 56);
+    const oCam = new THREE.OrthographicCamera(-35, 35, 28, -28, -200, 400);
+    let cam = pCam;
+    const controls = new OrbitControls(pCam, renderer.domElement);
+    controls.target.set(0, 17, 0);
+    controls.enableDamping = true;
+
+    scene.add(new THREE.HemisphereLight(0xc6dff8, 0x7a8576, 0.95));
+    const sun = new THREE.DirectionalLight(0xfff4e0, 2.0);
+    sun.position.set(40, 65, 40);
+    scene.add(sun);
+
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(42, 48), new THREE.MeshStandardMaterial({ color: 0xd6dde5, roughness: 0.9 }));
+    floor.rotation.x = -Math.PI / 2;
+    scene.add(floor);
+
+    const pivot = new THREE.Group();
+    const offset = new THREE.Group();
+    pivot.add(offset);
+    scene.add(pivot);
+    let tower = null;
+
+    function buildTower() {
+      if (tower) offset.remove(tower);
+      tower = new THREE.Group();
+      const conc = new THREE.MeshStandardMaterial({ color: 0xe8edf2, roughness: 0.78 });
+      const glass = new THREE.MeshStandardMaterial({
+        color: state.night ? 0x60a5fa : 0x3b7fb8,
+        emissive: state.night ? 0x1e40af : 0x000000,
+        emissiveIntensity: state.night ? 0.9 : 0,
+        roughness: 0.16,
+      });
+      const steel = new THREE.MeshStandardMaterial({ color: 0xd5dce3, roughness: 0.35, metalness: 0.6 });
+
+      const core = new THREE.Mesh(new THREE.BoxGeometry(state.coreWidth, state.height - 2, state.coreWidth), glass);
+      core.position.y = (state.height - 2) / 2;
+      tower.add(core);
+
+      if (state.showButtresses) {
+        const pc = state.baseWidth / 2 - state.padSize / 2;
+        for (const [sx, sz] of [[1,-1],[-1,-1],[-1,1],[1,1]]) {
+          const pad = new THREE.Mesh(new THREE.BoxGeometry(state.padSize, state.padHeight, state.padSize), conc);
+          pad.position.set(sx * pc, state.padHeight / 2, sz * pc);
+          tower.add(pad);
+
+          const pts = [];
+          for (let i = 0; i <= 18; i++) {
+            const y = 0.8 + (i / 18) * (state.height - 0.8);
+            const r = rAt(y);
+            pts.push(new THREE.Vector3(sx * r, y, sz * r));
+          }
+          const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 22, 1.05, 8, false), conc);
+          tower.add(tube);
+        }
+        if (state.showBracing) {
+          for (const [sx, sz] of [[1,1],[-1,1],[1,-1],[-1,-1]]) {
+            for (let lv = 0; lv < state.braceLevels; lv++) {
+              const y0 = 7.6 + (lv / state.braceLevels) * (state.height - 10.6);
+              const y1 = 7.6 + ((lv + 1) / state.braceLevels) * (state.height - 10.6);
+              const p1 = new THREE.Vector3(sx * state.coreWidth / 2, y0, sz * (state.coreWidth / 2));
+              const p2 = new THREE.Vector3(sx * rAt(y1), y1, sz * (state.coreWidth / 2));
+              const d = p2.clone().sub(p1);
+              const b = new THREE.Mesh(new THREE.BoxGeometry(0.32, d.length(), 0.32), steel);
+              b.position.copy(p1).add(p2).multiplyScalar(0.5);
+              b.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+              tower.add(b);
+            }
+          }
+        }
+      }
+      offset.add(tower);
+    }
+
+    function updatePhysics() {
+      const rad = state.windDir * Math.PI / 180;
+      const half = state.showButtresses ? state.baseWidth / 2 : state.coreWidth / 2 + 0.6;
+      const Lcm = half * (Math.abs(Math.cos(rad)) + Math.abs(Math.sin(rad)));
+      const Lm = Lcm / 100;
+      const Acm2 = (state.showButtresses ? (state.venturiOpen ? 425 : 535) : 325);
+      const Am2 = Acm2 / 10000;
+      const hCp = state.height * 0.42 / 100;
+      const m = (state.massG + state.ballastG) / 1000;
+      const fd = 0.5 * 1.225 * state.cd * Am2 * state.windSpeed * state.windSpeed;
+      const vTip = Math.sqrt((2 * m * 9.81 * Lm) / (1.225 * state.cd * Am2 * hCp));
+      const vSlide = state.slideStop ? Infinity : Math.sqrt((2 * state.mu * m * 9.81) / (1.225 * state.cd * Am2));
+      const status = fd * hCp > m * 9.81 * Lm ? 'TIPPING' : (!state.slideStop && fd > state.mu * m * 9.81) ? 'SLIDING' : (state.windSpeed > Math.min(vTip, vSlide) * 0.8 ? 'WARNING' : 'STABLE');
+
+      document.getElementById('statusBadge').textContent = status;
+      document.getElementById('statusBadge').className = 'badge ' + status;
+      document.getElementById('rL').textContent = Lcm.toFixed(1) + ' cm';
+      document.getElementById('rFD').textContent = fd.toFixed(2) + ' N';
+      document.getElementById('rVT').textContent = vTip.toFixed(1) + ' m/s';
+      document.getElementById('rVS').textContent = isFinite(vSlide) ? vSlide.toFixed(1) + ' m/s' : 'Blocked';
+      return { status, Lcm, rad };
+    }
+
+    buildTower();
+    updatePhysics();
+
+    document.getElementById('windSpeed').oninput = (e) => { state.windSpeed = +e.target.value; document.getElementById('vLbl').textContent = state.windSpeed.toFixed(1) + ' m/s'; updatePhysics(); };
+    document.getElementById('windDir').oninput = (e) => { state.windDir = +e.target.value; document.getElementById('dLbl').textContent = state.windDir + '°'; updatePhysics(); };
+    document.getElementById('massG').oninput = (e) => { state.massG = +e.target.value; document.getElementById('mLbl').textContent = state.massG + ' g'; updatePhysics(); };
+    document.getElementById('ballastG').oninput = (e) => { state.ballastG = +e.target.value; document.getElementById('bLbl').textContent = state.ballastG + ' g'; updatePhysics(); };
+    document.getElementById('slideStop').onchange = (e) => { state.slideStop = e.target.checked; updatePhysics(); };
+
+    document.getElementById('themeBtn').onclick = () => {
+      state.night = !state.night;
+      document.body.classList.toggle('night', state.night);
+      scene.background = new THREE.Color(state.night ? '#0f172a' : '#dde8f2');
+      document.getElementById('themeBtn').textContent = state.night ? 'Day' : 'Night';
+      buildTower();
+    };
+
+    document.querySelectorAll('[data-preset]').forEach((b) => b.onclick = () => {
+      document.querySelectorAll('[data-preset]').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      const k = b.dataset.preset;
+      state.showButtresses = k !== 'coreOnly';
+      state.showBracing = k === 'full' || k === 'closed';
+      state.venturiOpen = k !== 'closed';
+      buildTower();
+      updatePhysics();
+    });
+
+    document.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => {
+      document.querySelectorAll('[data-view]').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      const v = b.dataset.view;
+      state.view = v;
+      if (v === 'orbit') { cam = pCam; controls.enabled = true; }
+      else {
+        cam = oCam; controls.enabled = false;
+        const asp = vp.clientWidth / vp.clientHeight;
+        const hh = 28;
+        oCam.left = -hh * asp; oCam.right = hh * asp; oCam.top = hh; oCam.bottom = -hh; oCam.updateProjectionMatrix();
+        if (v === 'front') { oCam.position.set(0, 18, 90); oCam.up.set(0, 1, 0); oCam.lookAt(0, 18, 0); }
+        if (v === 'side') { oCam.position.set(90, 18, 0); oCam.up.set(0, 1, 0); oCam.lookAt(0, 18, 0); }
+        if (v === 'top') { oCam.position.set(0, 100, 0); oCam.up.set(0, 0, -1); oCam.lookAt(0, 0, 0); }
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      pCam.aspect = vp.clientWidth / vp.clientHeight;
+      pCam.updateProjectionMatrix();
+      renderer.setSize(vp.clientWidth, vp.clientHeight);
+    });
+
+    let tip = 0;
+    function animate() {
+      requestAnimationFrame(animate);
+      const { status, Lcm, rad } = updatePhysics();
+      const wx = -Math.sin(rad), wz = -Math.cos(rad);
+      const targetTip = status === 'TIPPING' ? 0.35 : 0;
+      tip += (targetTip - tip) * 0.08;
+      pivot.position.set(wx * Lcm, 0, wz * Lcm);
+      offset.position.set(-wx * Lcm, 0, -wz * Lcm);
+      pivot.quaternion.setFromAxisAngle(new THREE.Vector3(-wz, 0, wx).normalize(), tip);
+      if (state.view === 'orbit') controls.update();
+      renderer.render(scene, cam);
+    }
+    animate();
+  </script>
+</body>
+</html>

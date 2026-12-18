@@ -1,0 +1,6 @@
+{
+  "name": "Aerodynamic Buttressed Tower — 3D Wind Simulator",
+  "description": "Interactive 3D wind tunnel simulator, structural physics lab, 215mm printable STL/GLB exporter, and hand-build templates for the SIT Physics 1 Aerodynamic Buttressed Tower (Sheet A-101).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
